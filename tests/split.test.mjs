@@ -86,6 +86,16 @@ test('balances and settlement', () => {
 	if (out) writeFileSync(out, bytes);
 });
 
+test('three-decimal currencies (KWD) parse and split exactly', () => {
+	assert.equal(parseAmount('1.500', 3), 1.5);
+	assert.equal(parseAmount('12,345', 3), 12.345);
+	const t = { ...trip(), baseCurrency: 'KWD' };
+	const e = { amount: 10, currency: 'KWD', rate: 1, payer: 'a', mode: 'equal', participants: ['a', 'b', 'c'] };
+	assert.deepEqual([...expenseShares(e, t).values()], [3.334, 3.333, 3.333]);
+	t.expenses = [{ ...e, id: 'k', date: '2026-12-05', desc: 'Taxi' }];
+	assert.equal(tripWorkbook(t)[0], 0x50);
+});
+
 test('validation catches missing participants', () => {
 	const t = trip();
 	const e = { desc: 'x', date: '2026-12-01', amount: 1, currency: 'VND', rate: 1, payer: 'a', mode: 'equal', participants: [] };

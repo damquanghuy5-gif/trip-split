@@ -5,10 +5,20 @@ import {
 import { tripWorkbook } from './xlsx.js';
 
 const KEY = 'tripsplit.v1';
-const CURRENCIES = [
-	'VND', 'USD', 'EUR', 'JPY', 'KRW', 'CNY', 'THB', 'SGD', 'MYR', 'IDR', 'PHP', 'TWD', 'HKD',
-	'AUD', 'GBP', 'CHF', 'CAD', 'INR', 'AED', 'LAK', 'KHR',
+const CURRENCY_GROUPS = [
+	['Đông Nam Á', ['VND', 'THB', 'SGD', 'MYR', 'IDR', 'PHP', 'LAK', 'KHR', 'MMK', 'BND']],
+	['Đông Á', ['JPY', 'KRW', 'CNY', 'HKD', 'TWD', 'MOP', 'MNT']],
+	['Nam Á', ['INR', 'NPR', 'BDT', 'LKR', 'PKR', 'MVR']],
+	['Trung Đông', ['AED', 'SAR', 'QAR', 'KWD', 'BHD', 'OMR', 'JOD', 'ILS', 'TRY', 'EGP', 'IQD', 'LBP']],
+	['Trung Á & Kavkaz', ['KZT', 'UZS', 'GEL', 'AZN']],
+	['Khác', ['USD', 'EUR', 'GBP', 'CHF', 'AUD', 'NZD', 'CAD']],
 ];
+const BUILT_IN = new Set(CURRENCY_GROUPS.flatMap(([, list]) => list));
+const CUSTOM = '__custom';
+let currencyNames = null;
+try {
+	currencyNames = new Intl.DisplayNames(['vi'], { type: 'currency' });
+} catch { /* trình duyệt cũ: chỉ hiện mã */ }
 
 const app = document.getElementById('app');
 let db = loadDb();
@@ -64,9 +74,46 @@ function dateLabel(iso) {
 	return `${wd}, ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
 }
 
-function currencyOptions(selected, extra = []) {
-	const list = [...new Set([selected, ...extra, ...CURRENCIES])].filter(Boolean);
-	return list.map((c) => `<option value="${c}"${c === selected ? ' selected' : ''}>${c}</option>`).join('');
+function currencyLabel(code) {
+	let name = '';
+	try {
+		name = currencyNames?.of(code) ?? '';
+	} catch { /* mã lạ */ }
+	return name && name !== code ? `${code} · ${name}` : code;
+}
+
+/** Danh sách chọn tiền: nhóm "Hay dùng" (tiền của chuyến đi) lên đầu, rồi theo vùng, tiền tự thêm, và "Khác…". */
+function currencyOptions(selected, recent = []) {
+	const opt = (c) => `<option value="${c}"${c === selected ? ' selected' : ''}>${esc(currencyLabel(c))}</option>`;
+	const top = [...new Set([selected, ...recent])].filter(Boolean);
+	const shown = new Set(top);
+	let html = `<optgroup label="Hay dùng">${top.map(opt).join('')}</optgroup>`;
+	for (const [label, list] of CURRENCY_GROUPS) {
+		const rest = list.filter((c) => !shown.has(c));
+		if (rest.length) html += `<optgroup label="${label}">${rest.map(opt).join('')}</optgroup>`;
+	}
+	const custom = (db.customCurrencies || []).filter((c) => !shown.has(c) && !BUILT_IN.has(c));
+	if (custom.length) html += `<optgroup label="Tự thêm">${custom.map(opt).join('')}</optgroup>`;
+	return `${html}<option value="${CUSTOM}">＋ Khác… (tự nhập mã tiền)</option>`;
+}
+
+/** Hỏi mã tiền tự nhập (3 chữ cái theo chuẩn ISO). Trả về mã hoặc null nếu hủy / sai. */
+function askCustomCurrency() {
+	const raw = prompt('Nhập mã tiền 3 chữ cái (VD: ZAR, BRL, RUB).\nTra mã: tìm "mã tiền tệ ISO <tên nước>".');
+	if (raw == null) return null;
+	const code = raw.trim().toUpperCase();
+	if (!/^[A-Z]{3}$/.test(code)) {
+		toast('Mã tiền phải gồm đúng 3 chữ cái.');
+		return null;
+	}
+	const known = Intl.supportedValuesOf?.('currency');
+	if (known && !known.includes(code) && !confirm(`Không thấy mã ${code} trong danh sách tiền tệ chuẩn. Vẫn dùng?`)) return null;
+	if (!BUILT_IN.has(code)) {
+		db.customCurrencies = [...new Set([...(db.customCurrencies || []), code])];
+		saveDb();
+	}
+	toast(`Đã thêm ${currencyLabel(code)}.`);
+	return code;
 }
 
 // ---------- điều hướng ----------
@@ -626,7 +673,15 @@ app.addEventListener('change', (ev) => {
 	const f = el.dataset.field;
 	if (!f || !draft) return;
 	const trip = currentTrip();
-	if (f === 'baseCurrency') draft.baseCurrency = el.value;
+	let value = el.value;
+	if ((f === 'baseCurrency' || f === 'currency') && value === CUSTOM) {
+		value = askCustomCurrency();
+		if (!value) return render(); // hủy: trả ô chọn về tiền cũ
+	}
+	if (f === 'baseCurrency') {
+		draft.baseCurrency = value;
+		render();
+	}
 	else if (f === 'date') draft.date = el.value;
 	else if (f === 'payer') draft.payer = el.value;
 	else if (f === 'participant') {
@@ -636,8 +691,8 @@ app.addEventListener('change', (ev) => {
 		draft.participants = trip.members.map((m) => m.id).filter((id) => set.has(id));
 		render();
 	} else if (f === 'currency') {
-		draft.currency = el.value;
-		draft.rateText = trip.rates?.[el.value] ? rateText(trip.rates[el.value]) : '';
+		draft.currency = value;
+		draft.rateText = trip.rates?.[value] ? rateText(trip.rates[value]) : '';
 		render();
 		if (draft.currency !== trip.baseCurrency && !draft.rateText) app.querySelector('[data-field="rate"]')?.focus();
 	}

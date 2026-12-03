@@ -109,17 +109,19 @@ const XF_LIST = {
 	date: [164, 0, 0, center],
 	int: [3, 0, 0, right],
 	dec: [4, 0, 0, right],
+	dec3: [165, 0, 0, right], // KWD, BHD, OMR, JOD có 3 số lẻ
 	rate: [0, 0, 0, right],
 	head: [0, 1, 2, 'horizontal="center" vertical="center" wrapText="1"'],
 	bold: [0, 1, 0, left],
 	boldInt: [3, 1, 0, right],
 	boldDec: [4, 1, 0, right],
+	boldDec3: [165, 1, 0, right],
 };
 const S = Object.fromEntries(Object.keys(XF_LIST).map((k, i) => [k, i]));
 
 const STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 	+ '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-	+ '<numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts>'
+	+ '<numFmts count="2"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="#,##0.000"/></numFmts>'
 	+ '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font>'
 	+ '<font><b/><sz val="11"/><name val="Calibri"/></font>'
 	+ '<font><b/><sz val="14"/><name val="Calibri"/></font></fonts>'
@@ -222,9 +224,9 @@ function rowHeight(texts) {
 export function tripWorkbook(trip) {
 	const base = trip.baseCurrency;
 	const bdec = currencyDecimals(base);
-	const numS = (dec) => (dec === 0 ? S.int : S.dec);
+	const numS = (dec) => (dec === 0 ? S.int : dec >= 3 ? S.dec3 : S.dec);
 	const bNum = numS(bdec);
-	const bBold = bdec === 0 ? S.boldInt : S.boldDec;
+	const bBold = bdec === 0 ? S.boldInt : bdec >= 3 ? S.boldDec3 : S.boldDec;
 	const members = trip.members;
 	const expenses = sortedExpenses(trip);
 	const nameOf = new Map(members.map((m) => [m.id, m.name]));
