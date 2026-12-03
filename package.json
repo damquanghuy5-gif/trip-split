@@ -1,0 +1,10 @@
+{
+	"name": "trip-split",
+	"private": true,
+	"type": "module",
+	"description": "PWA chia tiền chuyến đi, không cần thư viện.",
+	"scripts": {
+		"test": "node --test tests/",
+		"icons": "node tools/make-icons.mjs"
+	}
+}

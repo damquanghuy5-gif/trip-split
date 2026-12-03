@@ -1,0 +1,17 @@
+{
+	"name": "Chia tiền chuyến đi",
+	"short_name": "Chia tiền",
+	"description": "Ghi chi tiêu nhóm khi đi công tác, chia đều hoặc chia riêng, xuất Excel.",
+	"lang": "vi",
+	"start_url": "./#/",
+	"scope": "./",
+	"display": "standalone",
+	"orientation": "portrait",
+	"background_color": "#f4f6f5",
+	"theme_color": "#0f766e",
+	"icons": [
+		{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+		{ "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+		{ "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+	]
+}
