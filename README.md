@@ -1,7 +1,9 @@
 # Chia tiền chuyến đi (PWA)
 
 Ghi chi tiêu nhóm khi đi công tác, chia đều (chọn được ai tham gia từng khoản) hoặc chia riêng số tiền
-từng người, nhiều loại tiền với tỉ giá tự nhập, xem ai nợ ai, xuất file Excel. Không cần mạng sau lần mở đầu tiên.
+từng người, nhiều loại tiền với tỉ giá tự nhập, xem ai nợ ai, xuất file Excel.
+Thanh toán giữa chuyến: ghi các lần chuyển tiền (`trip.payments`); khi mọi người hết nợ thì tự "chốt sổ" (tính lại từ dữ liệu
+trong `checkpoints()`, không lưu riêng) và các khoản chi ghi trước đó được đánh dấu đã thanh toán (mờ trong app, nền xám trong Excel). Không cần mạng sau lần mở đầu tiên.
 Dữ liệu chỉ nằm trong trình duyệt của từng máy (localStorage); dùng "Sao lưu / chuyển sang máy khác" để giữ an toàn.
 
 Không có thư viện ngoài, không có bước build: chỉ là các file tĩnh.

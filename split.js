@@ -127,11 +127,19 @@ export function splitLabel(expense, trip) {
 	return n === all ? `Chia đều ${n} người` : `Chia đều ${n}/${all} người`;
 }
 
-/** Đã trả / phải chịu / còn lại của từng người (tiền gốc). */
-export function balances(trip) {
+/**
+ * Từng người: đã trả (khoản chi) / phải chịu / đã chuyển / đã nhận / còn lại (tiền gốc).
+ * Khoản chuyển tiền (trip.payments: {from, to, amount}) không tính vào "phải chịu" hay "đã trả":
+ * người chuyển còn nợ ít đi, người nhận được nhận ít đi.
+ * net > 0: được nhận thêm; net < 0: còn phải trả.
+ */
+export function balances(trip, upTo = Infinity) {
 	const dec = currencyDecimals(trip.baseCurrency);
-	const rows = new Map(trip.members.map((m) => [m.id, { id: m.id, name: m.name, paid: 0, owed: 0, net: 0 }]));
+	const rows = new Map(trip.members.map((m) => [m.id, {
+		id: m.id, name: m.name, paid: 0, owed: 0, sent: 0, received: 0, net: 0,
+	}]));
 	for (const e of trip.expenses) {
+		if ((e.createdAt ?? 0) > upTo) continue;
 		const payer = rows.get(e.payer);
 		if (payer) payer.paid += baseTotal(e, trip.baseCurrency);
 		for (const [id, part] of expenseShares(e, trip)) {
@@ -139,12 +147,61 @@ export function balances(trip) {
 			if (r) r.owed += part;
 		}
 	}
+	for (const p of trip.payments || []) {
+		if ((p.createdAt ?? 0) > upTo) continue;
+		const from = rows.get(p.from);
+		const to = rows.get(p.to);
+		if (from) from.sent += p.amount;
+		if (to) to.received += p.amount;
+	}
 	for (const r of rows.values()) {
 		r.paid = roundTo(r.paid, dec);
 		r.owed = roundTo(r.owed, dec);
-		r.net = roundTo(r.paid - r.owed, dec);
+		r.sent = roundTo(r.sent, dec);
+		r.received = roundTo(r.received, dec);
+		r.net = roundTo(r.paid - r.owed + r.sent - r.received, dec);
 	}
 	return [...rows.values()];
+}
+
+/** Lỗi (chuỗi) hoặc null nếu khoản chuyển tiền hợp lệ. */
+export function validatePayment(p, trip) {
+	const ids = new Set(trip.members.map((m) => m.id));
+	if (!ids.has(p.from) || !ids.has(p.to)) return 'Chọn người chuyển và người nhận.';
+	if (p.from === p.to) return 'Người chuyển và người nhận phải khác nhau.';
+	if (!(p.amount > 0)) return 'Số tiền phải lớn hơn 0.';
+	if (!p.date) return 'Chọn ngày.';
+	return null;
+}
+
+/**
+ * Các mốc "chốt sổ": thời điểm (createdAt) của khoản chuyển tiền mà sau nó mọi người đều hết nợ.
+ * Tính lại từ dữ liệu mỗi lần, nên sửa / xóa khoản chi hay chuyển tiền thì mốc tự đúng theo.
+ * Trả về [{ at, date }] theo thứ tự thời gian (date = ngày của khoản chuyển cuối cùng trong lần đó).
+ */
+export function checkpoints(trip) {
+	const dec = currencyDecimals(trip.baseCurrency);
+	const half = 0.5 / 10 ** dec;
+	const payments = [...(trip.payments || [])].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
+	const out = [];
+	let last = -Infinity;
+	for (const p of payments) {
+		const at = p.createdAt ?? 0;
+		if (at <= last) continue;
+		// nhiều khoản ghi cùng lúc ("Đã thanh toán hết") có cùng createdAt: xét sau khoản cuối của nhóm
+		const bal = balances(trip, at);
+		const hasExpenses = trip.expenses.some((e) => (e.createdAt ?? 0) <= at && (e.createdAt ?? 0) > last);
+		if (hasExpenses && bal.every((b) => Math.abs(b.net) < half)) {
+			out.push({ at, date: p.date });
+			last = at;
+		}
+	}
+	return out;
+}
+
+/** Mốc chốt sổ đã bao gồm khoản chi này (khoản chi ghi trước mốc), hoặc null nếu chưa thanh toán. */
+export function settledBy(expense, marks) {
+	return marks.find((m) => (expense.createdAt ?? 0) <= m.at) ?? null;
 }
 
 /** Gợi ý ít lượt chuyển tiền: người nợ nhiều nhất trả cho người được nhận nhiều nhất. */

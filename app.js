@@ -1,6 +1,6 @@
 import {
-	allocate, balances, baseTotal, currencyDecimals, parseAmount, roundTo, settle, sortedExpenses, splitLabel,
-	validateExpense,
+	allocate, balances, baseTotal, checkpoints, currencyDecimals, parseAmount, roundTo, settle, settledBy, splitLabel,
+	validateExpense, validatePayment,
 } from './split.js';
 import { tripWorkbook } from './xlsx.js';
 
@@ -67,6 +67,8 @@ function inputNum(n, cur) {
 	return new Intl.NumberFormat('vi-VN', { minimumFractionDigits: d, maximumFractionDigits: d }).format(n);
 }
 const rateText = (r) => String(r).replace('.', ',');
+
+const shortDate = (iso) => iso.split('-').slice(1).reverse().join('/');
 
 function dateLabel(iso) {
 	const [y, m, d] = iso.split('-').map(Number);
@@ -162,6 +164,7 @@ function renderRoute() {
 		const trip = findTrip(p[1]);
 		if (p[2] === 'edit') return renderTripForm(trip);
 		if (p[2] === 'e') return renderExpenseForm(trip, p[3] === 'new' ? null : p[3]);
+		if (p[2] === 'p') return renderPaymentForm(trip, p[3] === 'new' ? null : p[3]);
 		return renderTrip(trip, p[2] === 'balance' ? 'balance' : 'list');
 	}
 	return renderHome();
@@ -281,38 +284,78 @@ function renderTrip(trip, tab) {
 	const nameOf = new Map(trip.members.map((m) => [m.id, m.name]));
 	let body = '';
 	if (tab === 'list') {
-		const list = sortedExpenses(trip).reverse();
+		const marks = checkpoints(trip);
+		// khoản chi và khoản chuyển tiền xếp chung theo ngày (mới nhất trên cùng), cùng ngày thì cái nhập sau lên trước
+		const items = [
+			...trip.expenses.map((e, i) => ({ date: e.date, order: e.createdAt ?? i, e })),
+			...(trip.payments || []).map((p) => ({ date: p.date, order: p.createdAt ?? 0, p })),
+		].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.order - a.order));
+		const shownMarks = new Set();
 		let lastDate = '';
-		for (const e of list) {
-			if (e.date !== lastDate) {
-				lastDate = e.date;
-				const dayTotal = trip.expenses.filter((x) => x.date === e.date).reduce((a, x) => a + baseTotal(x, base), 0);
-				body += `<h3 class="day"><span>${dateLabel(e.date)}</span><span>${money(dayTotal, base)}</span></h3>`;
+		for (const it of items) {
+			if (it.date !== lastDate) {
+				lastDate = it.date;
+				const dayTotal = trip.expenses.filter((x) => x.date === it.date).reduce((a, x) => a + baseTotal(x, base), 0);
+				body += `<h3 class="day"><span>${dateLabel(it.date)}</span><span>${dayTotal ? money(dayTotal, base) : ''}</span></h3>`;
+			}
+			if (it.p) {
+				const p = it.p;
+				body += `<button class="card item payment" data-go="#/trip/${trip.id}/p/${p.id}">
+					<span class="grow"><b>💸 ${esc(nameOf.get(p.from) ?? '?')} → ${esc(nameOf.get(p.to) ?? '?')}</b>
+						<small>Chuyển tiền thanh toán</small>
+						${p.note ? `<small class="note">📝 ${esc(p.note)}</small>` : ''}</span>
+					<span class="right"><b>${money(p.amount, base)}</b></span>
+				</button>`;
+				continue;
+			}
+			const e = it.e;
+			const mark = settledBy(e, marks);
+			if (mark && !shownMarks.has(mark.at)) {
+				shownMarks.add(mark.at);
+				// khoản chi ghi bù sau khi chốt sổ (ngày cũ) vẫn có thể nằm dưới vạch nhưng không mờ: chỉ khoản mờ là đã thanh toán
+			body += `<div class="settled-line"><span>✓ Chốt sổ ${shortDate(mark.date)} · khoản mờ = đã thanh toán</span></div>`;
 			}
 			const special = e.mode === 'exact' || (e.participants || []).length !== trip.members.length;
-			body += `<button class="card item" data-go="#/trip/${trip.id}/e/${e.id}">
+			body += `<button class="card item${mark ? ' settled' : ''}" data-go="#/trip/${trip.id}/e/${e.id}">
 				<span class="grow"><b>${esc(e.desc)}</b>
-					<small>${esc(nameOf.get(e.payer) ?? '?')} trả · <span class="${special ? 'tag' : ''}">${splitLabel(e, trip)}</span></small>
+					<small>${esc(nameOf.get(e.payer) ?? '?')} trả · <span class="${special ? 'tag' : ''}">${splitLabel(e, trip)}</span>${mark ? ` · <span class="done">✓ Đã TT ${shortDate(mark.date)}</span>` : ''}</small>
 					${e.note ? `<small class="note">📝 ${esc(e.note)}</small>` : ''}</span>
 				<span class="right"><b>${money(e.amount, e.currency)}</b>
 					${e.currency !== base ? `<small>≈ ${money(baseTotal(e, base), base)}</small>` : ''}</span>
 			</button>`;
 		}
-		if (!list.length) body = '<p class="empty">Chưa có khoản chi.<br>Bấm “+ Thêm chi tiêu” để ghi khoản đầu tiên.</p>';
+		if (!items.length) body = '<p class="empty">Chưa có khoản chi.<br>Bấm “+ Thêm chi tiêu” để ghi khoản đầu tiên.</p>';
 	} else {
 		const bal = balances(trip);
 		const transfers = settle(bal, currencyDecimals(base));
 		body += '<h3 class="section">Từng người</h3>';
-		body += bal.map((b) => `<div class="card bal">
-			<span class="grow"><b>${esc(b.name)}</b><small>Đã trả ${money(b.paid, base)} · Phải chịu ${money(b.owed, base)}</small></span>
-			<span class="right ${b.net > 0 ? 'pos' : b.net < 0 ? 'neg' : ''}"><b>${b.net > 0 ? '+' : ''}${money(b.net, base)}</b>
-				<small>${b.net > 0 ? 'được nhận' : b.net < 0 ? 'phải trả' : 'xong'}</small></span>
-		</div>`).join('');
+		body += bal.map((b) => {
+			const moved = [b.sent ? `Đã chuyển ${money(b.sent, base)}` : '', b.received ? `Đã nhận ${money(b.received, base)}` : '']
+				.filter(Boolean).join(' · ');
+			return `<div class="card bal">
+				<span class="grow"><b>${esc(b.name)}</b><small>Đã trả ${money(b.paid, base)} · Phải chịu ${money(b.owed, base)}</small>
+					${moved ? `<small>${moved}</small>` : ''}</span>
+				<span class="right ${b.net > 0 ? 'pos' : b.net < 0 ? 'neg' : ''}"><b>${b.net > 0 ? '+' : ''}${money(b.net, base)}</b>
+					<small>${b.net > 0 ? 'được nhận' : b.net < 0 ? 'phải trả' : 'xong'}</small></span>
+			</div>`;
+		}).join('');
 		body += '<h3 class="section">Chuyển tiền để hết nợ</h3>';
 		body += transfers.length
-			? transfers.map((t) => `<div class="card transfer"><span class="grow"><b>${esc(nameOf.get(t.from))}</b> → <b>${esc(nameOf.get(t.to))}</b></span>
-				<span class="right"><b>${money(t.amount, base)}</b></span></div>`).join('')
+			? transfers.map((t) => `<div class="card transfer"><span class="grow"><b>${esc(nameOf.get(t.from))}</b> → <b>${esc(nameOf.get(t.to))}</b>
+					<small>${money(t.amount, base)}</small></span>
+				<button class="btn small" data-act="pay-one" data-from="${t.from}" data-to="${t.to}" data-amount="${t.amount}">✓ Đã chuyển</button></div>`).join('')
+				+ (transfers.length > 1 ? '<button class="btn primary" data-act="pay-all">✓ Đã thanh toán hết</button>' : '')
+				+ '<p class="hint">Bấm khi đã chuyển tiền thật. Khi mọi người hết nợ, app chốt sổ: các khoản chi trước đó được đánh dấu đã thanh toán, chi tiêu sau đó tính tiếp như bình thường.</p>'
 			: '<p class="empty small">Không ai nợ ai.</p>';
+		const pays = [...(trip.payments || [])].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt ?? 0) - (a.createdAt ?? 0)));
+		if (pays.length) {
+			body += '<h3 class="section">Các lần đã chuyển tiền</h3>';
+			body += pays.map((p) => `<button class="card item payment" data-go="#/trip/${trip.id}/p/${p.id}">
+				<span class="grow"><b>${esc(nameOf.get(p.from) ?? '?')} → ${esc(nameOf.get(p.to) ?? '?')}</b>
+					<small>${shortDate(p.date)}${p.note ? ` · ${esc(p.note)}` : ''}</small></span>
+				<span class="right"><b>${money(p.amount, base)}</b></span></button>`).join('');
+		}
+		body += `<button class="btn ghost" data-go="#/trip/${trip.id}/p/new">+ Ghi chuyển tiền khác (trả một phần, số lẻ…)</button>`;
 		body += `<div class="export">
 			<button class="btn primary" data-act="xlsx" data-id="${trip.id}">Tải file Excel</button>
 			${canShareFiles() ? `<button class="btn" data-act="share-xlsx" data-id="${trip.id}">Gửi file Excel…</button>` : ''}
@@ -362,6 +405,7 @@ function renderExpenseForm(trip, expenseId) {
 	}
 	const base = trip.baseCurrency;
 	const usedCur = [...new Set(trip.expenses.map((x) => x.currency))];
+	const settledMark = settledMarkOf(trip, e);
 	const payers = trip.members.map((m) => `<label class="chip">
 		<input type="radio" name="payer" value="${m.id}" data-field="payer" ${draft.payer === m.id ? 'checked' : ''}><span>${esc(m.name)}</span></label>`).join('');
 	let split;
@@ -405,12 +449,17 @@ function renderExpenseForm(trip, expenseId) {
 			</div>
 			<label class="field">Ghi chú <small class="hint">(không bắt buộc)</small>
 				<textarea rows="2" maxlength="300" placeholder="VD: Dũng về sớm nên không ăn; có hóa đơn đỏ…" data-field="note">${esc(draft.note)}</textarea></label>
+			${settledMark ? `<p class="hint warn">Khoản này đã được thanh toán (chốt sổ ${shortDate(settledMark.date)}). Sửa số tiền hoặc cách chia sẽ làm phát sinh chênh lệch mới trong Số dư.</p>` : ''}
 			<p class="error" id="err"></p>
 			<button class="btn primary big" data-act="save-exp" data-id="${trip.id}">Lưu</button>
 			${e ? `<button class="btn danger" data-act="del-exp" data-id="${trip.id}">Xóa khoản chi</button>` : ''}
 		</section>`;
 	updateExpensePreview(trip);
 	if (!e && freshScreen) app.querySelector('[data-field="desc"]').focus();
+}
+
+function settledMarkOf(trip, e) {
+	return e ? settledBy(e, checkpoints(trip)) : null;
 }
 
 function draftNumbers(trip) {
@@ -485,8 +534,9 @@ function saveExpense(trip) {
 	if (problem) return void (err.textContent = problem);
 	if (old) {
 		delete old.exact;
-		Object.assign(old, exp);
+		Object.assign(old, exp); // giữ createdAt cũ: quyết định khoản này nằm trước hay sau lần chốt sổ
 	} else {
+		exp.createdAt = Date.now();
 		trip.expenses.push(exp);
 	}
 	if (exp.currency !== trip.baseCurrency) trip.rates = { ...trip.rates, [exp.currency]: exp.rate };
@@ -497,6 +547,68 @@ function saveExpense(trip) {
 	draft = null;
 	toast(old ? 'Đã lưu.' : 'Đã thêm khoản chi.');
 	back(`#/trip/${trip.id}`);
+}
+
+// ---------- chuyển tiền thanh toán ----------
+
+/** Ghi các khoản chuyển tiền (cùng một thời điểm) rồi báo nếu vừa chốt sổ. */
+function recordPayments(trip, list) {
+	const at = Date.now();
+	const before = checkpoints(trip).length;
+	trip.payments = [...(trip.payments || []), ...list.map((x) => ({
+		id: newId(), date: x.date ?? todayIso(), from: x.from, to: x.to, amount: x.amount, note: x.note ?? '', createdAt: at,
+	}))];
+	saveDb();
+	toast(checkpoints(trip).length > before ? 'Đã chốt sổ: mọi người đã hết nợ.' : 'Đã ghi chuyển tiền.');
+}
+
+function renderPaymentForm(trip, paymentId) {
+	const key = `pay:${trip.id}:${paymentId ?? 'new'}`;
+	const p = paymentId ? (trip.payments || []).find((x) => x.id === paymentId) : null;
+	if (paymentId && !p) return replace(`#/trip/${trip.id}/balance`);
+	const base = trip.baseCurrency;
+	if (draftKey !== key || !draft) {
+		draftKey = key;
+		draft = p
+			? { from: p.from, to: p.to, amountText: inputNum(p.amount, base), date: p.date, note: p.note ?? '' }
+			: { from: '', to: '', amountText: '', date: todayIso(), note: '' };
+	}
+	const chips = (field, sel) => trip.members.map((m) => `<label class="chip">
+		<input type="radio" name="${field}" value="${m.id}" data-field="${field}" ${sel === m.id ? 'checked' : ''}><span>${esc(m.name)}</span></label>`).join('');
+	app.innerHTML = `
+		<header class="bar"><button class="icon-btn" data-act="back" data-parent="#/trip/${trip.id}/balance" aria-label="Quay lại">←</button>
+			<h1>${p ? 'Sửa chuyển tiền' : 'Ghi chuyển tiền'}</h1></header>
+		<section class="page form">
+			<p class="hint">Ghi lại khi một người đã chuyển tiền cho người khác để trả nợ trong chuyến (trả hết hoặc một phần).</p>
+			<div class="field">Người chuyển<div class="chips">${chips('pfrom', draft.from)}</div></div>
+			<div class="field">Người nhận<div class="chips">${chips('pto', draft.to)}</div></div>
+			<div class="field">Số tiền (${base})
+				<input class="amount" type="text" inputmode="decimal" value="${esc(draft.amountText)}" placeholder="0" data-field="amount" autocomplete="off"></div>
+			<label class="field">Ngày<input type="date" value="${draft.date}" data-field="date"></label>
+			<label class="field">Ghi chú <small class="hint">(không bắt buộc)</small>
+				<textarea rows="2" maxlength="300" placeholder="VD: chuyển khoản Vietcombank, trả tiền mặt…" data-field="note">${esc(draft.note)}</textarea></label>
+			<p class="error" id="err"></p>
+			<button class="btn primary big" data-act="save-pay">Lưu</button>
+			${p ? '<button class="btn danger" data-act="del-pay">Xóa lần chuyển tiền</button>' : ''}
+		</section>`;
+}
+
+function savePayment(trip) {
+	const err = app.querySelector('#err');
+	const amount = roundTo(parseAmount(draft.amountText, currencyDecimals(trip.baseCurrency)), currencyDecimals(trip.baseCurrency));
+	const pay = { from: draft.from, to: draft.to, amount, date: draft.date, note: draft.note.trim() };
+	const problem = Number.isNaN(amount) ? 'Số tiền không hợp lệ.' : validatePayment(pay, trip);
+	if (problem) return void (err.textContent = problem);
+	const old = draftKey.endsWith(':new') ? null : (trip.payments || []).find((x) => draftKey.endsWith(`:${x.id}`));
+	if (old) {
+		Object.assign(old, pay);
+		saveDb();
+		toast('Đã lưu.');
+	} else {
+		recordPayments(trip, [pay]);
+	}
+	draft = null;
+	back(`#/trip/${trip.id}/balance`);
 }
 
 // ---------- xuất file ----------
@@ -529,7 +641,8 @@ function summaryText(trip) {
 	const lines = [`${trip.name}`, `Tổng chi: ${money(total, base)} (${trip.expenses.length} khoản)`, ''];
 	for (const b of bal) {
 		const state = b.net > 0 ? `được nhận ${money(b.net, base)}` : b.net < 0 ? `phải trả ${money(-b.net, base)}` : 'xong';
-		lines.push(`• ${b.name}: đã trả ${money(b.paid, base)}, phải chịu ${money(b.owed, base)} → ${state}`);
+		const moved = `${b.sent ? `, đã chuyển ${money(b.sent, base)}` : ''}${b.received ? `, đã nhận ${money(b.received, base)}` : ''}`;
+		lines.push(`• ${b.name}: đã trả ${money(b.paid, base)}, phải chịu ${money(b.owed, base)}${moved} → ${state}`);
 	}
 	const transfers = settle(bal, currencyDecimals(base));
 	lines.push('', 'Chuyển tiền:');
@@ -647,6 +760,35 @@ app.addEventListener('click', async (ev) => {
 		navigator.share({ files: [file], title: t.name }).catch(() => {});
 		break;
 	}
+	case 'pay-one': {
+		const nameOf = (id) => trip.members.find((m) => m.id === id)?.name ?? '?';
+		const amount = Number(el.dataset.amount);
+		if (confirm(`Ghi nhận: ${nameOf(el.dataset.from)} đã chuyển cho ${nameOf(el.dataset.to)} ${money(amount, trip.baseCurrency)}?`)) {
+			recordPayments(trip, [{ from: el.dataset.from, to: el.dataset.to, amount }]);
+			render();
+		}
+		break;
+	}
+	case 'pay-all': {
+		const transfers = settle(balances(trip), currencyDecimals(trip.baseCurrency));
+		if (transfers.length && confirm(`Ghi nhận cả ${transfers.length} lần chuyển tiền và chốt sổ đến hôm nay?`)) {
+			recordPayments(trip, transfers);
+			render();
+		}
+		break;
+	}
+	case 'save-pay': savePayment(trip); break;
+	case 'del-pay': {
+		const id = draftKey.split(':')[2];
+		if (confirm('Xóa lần chuyển tiền này? Số dư sẽ tính lại như chưa chuyển.')) {
+			trip.payments = (trip.payments || []).filter((x) => x.id !== id);
+			saveDb();
+			draft = null;
+			toast('Đã xóa.');
+			back(`#/trip/${trip.id}/balance`);
+		}
+		break;
+	}
 	case 'copy-summary': copyText(summaryText(findTrip(el.dataset.id))); break;
 	case 'backup': backupDb(); break;
 	default: break;
@@ -686,6 +828,8 @@ app.addEventListener('change', (ev) => {
 	}
 	else if (f === 'date') draft.date = el.value;
 	else if (f === 'payer') draft.payer = el.value;
+	else if (f === 'pfrom') draft.from = el.value;
+	else if (f === 'pto') draft.to = el.value;
 	else if (f === 'participant') {
 		const set = new Set(draft.participants);
 		if (el.checked) set.add(el.value);
@@ -703,7 +847,7 @@ app.addEventListener('change', (ev) => {
 // Enter trong ô nhập = bấm Lưu
 app.addEventListener('keydown', (ev) => {
 	if (ev.key !== 'Enter' || ev.target.tagName !== 'INPUT') return; // textarea: Enter xuống dòng
-	const btn = app.querySelector('[data-act="save-exp"],[data-act="save-trip"]');
+	const btn = app.querySelector('[data-act="save-exp"],[data-act="save-trip"],[data-act="save-pay"]');
 	if (btn && ev.target.dataset.field !== 'member') {
 		ev.preventDefault();
 		btn.click();

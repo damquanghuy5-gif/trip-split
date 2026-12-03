@@ -1,6 +1,6 @@
 // Tạo file .xlsx không cần thư viện: vài file XML gói trong zip (không nén).
 import {
-	balances, baseTotal, currencyDecimals, expenseShares, roundTo, settle, sortedExpenses, splitLabel,
+	balances, baseTotal, checkpoints, currencyDecimals, expenseShares, roundTo, settle, settledBy, sortedExpenses, splitLabel,
 } from './split.js';
 
 // ---------- zip (stored) ----------
@@ -117,6 +117,11 @@ const XF_LIST = {
 	boldDec: [4, 1, 0, right],
 	boldDec3: [165, 1, 0, right],
 };
+// Bản nền xám cho khoản chi đã thanh toán (chốt sổ): tên kiểu + "G"
+for (const k of ['text', 'wrap', 'center', 'date', 'int', 'dec', 'dec3', 'rate']) {
+	const [num, font, , align] = XF_LIST[k];
+	XF_LIST[`${k}G`] = [num, font, 3, align];
+}
 const S = Object.fromEntries(Object.keys(XF_LIST).map((k, i) => [k, i]));
 
 const STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -125,8 +130,9 @@ const STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 	+ '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font>'
 	+ '<font><b/><sz val="11"/><name val="Calibri"/></font>'
 	+ '<font><b/><sz val="14"/><name val="Calibri"/></font></fonts>'
-	+ '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
-	+ '<fill><patternFill patternType="solid"><fgColor rgb="FFD9EAD3"/><bgColor indexed="64"/></patternFill></fill></fills>'
+	+ '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+	+ '<fill><patternFill patternType="solid"><fgColor rgb="FFD9EAD3"/><bgColor indexed="64"/></patternFill></fill>'
+	+ '<fill><patternFill patternType="solid"><fgColor rgb="FFE7E7E7"/><bgColor indexed="64"/></patternFill></fill></fills>'
 	+ '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
 	+ '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
 	+ `<cellXfs count="${Object.keys(XF_LIST).length}">`
@@ -147,7 +153,7 @@ function cellXml(ref, c) {
 		return `<c r="${ref}" s="${s}"><v>${serial}</v></c>`;
 	}
 	if (typeof c.v === 'number') return `<c r="${ref}" s="${s}"><v>${c.v}</v></c>`;
-	if (c.v == null || c.v === '') return '';
+	if (c.v == null || c.v === '') return s ? `<c r="${ref}" s="${s}"/>` : ''; // ô trống có nền (dòng xám)
 	return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${esc(c.v)}</t></is></c>`;
 }
 
@@ -224,7 +230,8 @@ function rowHeight(texts) {
 export function tripWorkbook(trip) {
 	const base = trip.baseCurrency;
 	const bdec = currencyDecimals(base);
-	const numS = (dec) => (dec === 0 ? S.int : dec >= 3 ? S.dec3 : S.dec);
+	const numName = (dec) => (dec === 0 ? 'int' : dec >= 3 ? 'dec3' : 'dec');
+	const numS = (dec) => S[numName(dec)];
 	const bNum = numS(bdec);
 	const bBold = bdec === 0 ? S.boldInt : bdec >= 3 ? S.boldDec3 : S.boldDec;
 	const members = trip.members;
@@ -235,7 +242,7 @@ export function tripWorkbook(trip) {
 	// H.. mỗi người một cột, rồi Cách chia, Ghi chú (cuối)
 	const FIRST_M = 7;
 	const NOTE_COL = FIRST_M + members.length + 1;
-	const widths = [12, 28, 14, 14, 9, 10, 16, ...members.map((m) => Math.max(14, m.name.length + 4)), 20, 36];
+	const widths = [12, 28, 14, 14, 9, 10, 16, ...members.map((m) => Math.max(14, m.name.length + 4)), 32, 36];
 
 	const rows = [];
 	const heights = {};
@@ -249,21 +256,26 @@ export function tripWorkbook(trip) {
 	].map((v) => ({ v, s: S.head })));
 	heights[HEAD] = 22;
 
+	const marks = checkpoints(trip);
+	const dmy = (iso) => iso.split('-').reverse().join('/');
 	for (const e of expenses) {
 		const shares = expenseShares(e, trip);
 		const edec = currencyDecimals(e.currency);
+		const mark = settledBy(e, marks);
+		const g = mark ? 'G' : ''; // khoản đã thanh toán: nền xám
+		const st = (name) => S[name + g];
 		heights[rows.length] = rowHeight([[e.desc, widths[1]], [e.note, widths[NOTE_COL]]]);
 		rows.push([
-			{ d: e.date, s: S.date },
-			{ v: e.desc, s: S.wrap },
-			{ v: nameOf.get(e.payer) ?? '?', s: S.text },
-			{ v: roundTo(e.amount, edec), s: numS(edec) },
-			{ v: e.currency, s: S.center },
-			{ v: e.currency === base ? 1 : e.rate, s: S.rate },
-			{ v: baseTotal(e, base), s: bNum },
-			...members.map((m) => (shares.has(m.id) ? { v: shares.get(m.id), s: bNum } : null)),
-			{ v: splitLabel(e, trip), s: S.text },
-			{ v: e.note ?? '', s: S.wrap },
+			{ d: e.date, s: st('date') },
+			{ v: e.desc, s: st('wrap') },
+			{ v: nameOf.get(e.payer) ?? '?', s: st('text') },
+			{ v: roundTo(e.amount, edec), s: S[numName(edec) + g] },
+			{ v: e.currency, s: st('center') },
+			{ v: e.currency === base ? 1 : e.rate, s: st('rate') },
+			{ v: baseTotal(e, base), s: S[numName(bdec) + g] },
+			...members.map((m) => (shares.has(m.id) ? { v: shares.get(m.id), s: S[numName(bdec) + g] } : (g ? { s: st('text') } : null))),
+			{ v: splitLabel(e, trip) + (mark ? ` · Đã TT ${dmy(mark.date)}` : ''), s: st('text') },
+			{ v: e.note ?? '', s: st('wrap') },
 		]);
 	}
 	const firstData = HEAD + 2; // số dòng Excel (1-based)
@@ -294,14 +306,53 @@ export function tripWorkbook(trip) {
 			? { f: `SUMIF(${range('C')},${quoteStr(m.name)},${range(G)})`, v: balOf.get(m.id).paid, s: bBold }
 			: { v: 0, s: bBold })),
 	]);
+	// Bảng "Các lần chuyển tiền" nằm dưới khối tổng; tính trước vị trí để dòng tổng tham chiếu được.
+	const payments = [...(trip.payments || [])].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.createdAt ?? 0) - (b.createdAt ?? 0)));
+	const hasPay = payments.length > 0;
+	// sau dòng "Đã trả": [dòng chuyển/nhận], dòng còn lại, 2 dòng trống, tiêu đề, hàng tên cột
+	const payFirst = rows.length + (hasPay ? 2 : 1) + 4 + 1; // số dòng Excel (1-based)
+	const payLast = payFirst + payments.length - 1;
+	const pr = (col) => `${col}${payFirst}:${col}${payLast}`;
+	let movedRow = 0;
+	if (hasPay) {
+		movedRow = rows.length + 1;
+		heights[rows.length] = 20;
+		rows.push([
+			null, { v: 'Đã chuyển (+) / đã nhận (−)', s: S.bold }, null, null, null, null, null,
+			...members.map((m) => {
+				const b = balOf.get(m.id);
+				const q = quoteStr(m.name);
+				return { f: `SUMIF(${pr('B')},${q},${pr('D')})-SUMIF(${pr('C')},${q},${pr('D')})`, v: roundTo(b.sent - b.received, bdec), s: bBold };
+			}),
+		]);
+	}
 	heights[rows.length] = 20;
 	rows.push([
 		null, { v: 'Còn lại (+ được nhận, − phải trả)', s: S.bold }, null, null, null, null, null,
 		...members.map((m, i) => {
 			const c = colName(FIRST_M + i);
-			return { f: `${c}${paidRow}-${c}${owedRow}`, v: balOf.get(m.id).net, s: bBold };
+			const f = `${c}${paidRow}-${c}${owedRow}${hasPay ? `+${c}${movedRow}` : ''}`;
+			return { f, v: balOf.get(m.id).net, s: bBold };
 		}),
 	]);
+
+	if (hasPay) {
+		rows.push([], []);
+		heights[rows.length] = 22;
+		rows.push([{ v: 'Các lần chuyển tiền thanh toán', s: S.bold }]);
+		heights[rows.length] = 22;
+		rows.push(['Ngày', 'Người chuyển', 'Người nhận', `Số tiền (${base})`, 'Ghi chú'].map((v) => ({ v, s: S.head })));
+		for (const p of payments) {
+			heights[rows.length] = 20;
+			rows.push([
+				{ d: p.date, s: S.date },
+				{ v: nameOf.get(p.from) ?? '?', s: S.text },
+				{ v: nameOf.get(p.to) ?? '?', s: S.text },
+				{ v: p.amount, s: bNum },
+				{ v: p.note ?? '', s: S.text },
+			]);
+		}
+	}
 
 	const sheet1 = sheetXml(rows, { widths, heights, freezeRow: HEAD + 1, landscape: true });
 
@@ -318,12 +369,16 @@ export function tripWorkbook(trip) {
 	];
 	if (!transfers.length) rows2.push([{ v: 'Không ai nợ ai.', s: S.text }]);
 	rows2.push([]);
-	rows2.push(['Người', 'Đã trả', 'Phải chịu', 'Còn lại'].map((v) => ({ v, s: S.head })));
+	rows2.push(['Người', 'Đã trả', 'Phải chịu', ...(hasPay ? ['Đã chuyển / nhận'] : []), 'Còn lại'].map((v) => ({ v, s: S.head })));
 	for (const b of bal) {
-		rows2.push([{ v: b.name, s: S.text }, { v: b.paid, s: bNum }, { v: b.owed, s: bNum }, { v: b.net, s: bBold }]);
+		rows2.push([
+			{ v: b.name, s: S.text }, { v: b.paid, s: bNum }, { v: b.owed, s: bNum },
+			...(hasPay ? [{ v: roundTo(b.sent - b.received, bdec), s: bNum }] : []),
+			{ v: b.net, s: bBold },
+		]);
 	}
 	const h2 = Object.fromEntries(rows2.map((r, i) => [i, i === 0 ? 24 : 20]));
-	const sheet2 = sheetXml(rows2, { widths: [20, 20, 18, 18], heights: h2 });
+	const sheet2 = sheetXml(rows2, { widths: [20, 20, 18, 18, 18], heights: h2 });
 
 	return zip(workbookFiles([
 		{ name: 'Chi tiêu', xml: sheet1 },

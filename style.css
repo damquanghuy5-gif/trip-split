@@ -108,6 +108,21 @@ button.card:active { background: var(--brand-soft); }
 .tag { color: var(--brand); font-weight: 600; }
 
 .trip-card { padding: 16px 14px; }
+.item.settled { opacity: .6; }
+.item.payment { border-style: dashed; background: var(--brand-soft); }
+.done { color: var(--pos); font-weight: 600; }
+.settled-line {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 6px 2px 0;
+	color: var(--pos);
+	font-size: 13px;
+	font-weight: 600;
+}
+.settled-line::before, .settled-line::after { content: ""; flex: 1; border-top: 1px dashed var(--pos); }
+.transfer .btn.small { min-height: 40px; padding: 0 12px; font-size: 14px; color: var(--pos); white-space: nowrap; }
+.hint.warn { color: var(--neg); }
 .transfer .grow b { display: inline; }
 
 .summary {

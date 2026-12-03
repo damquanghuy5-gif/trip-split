@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import {
-	allocate, balances, expenseShares, parseAmount, settle, splitLabel, validateExpense,
+	allocate, balances, checkpoints, expenseShares, parseAmount, settle, settledBy, splitLabel, validateExpense,
+	validatePayment,
 } from '../split.js';
 import { tripWorkbook } from '../xlsx.js';
 
@@ -94,6 +95,34 @@ test('three-decimal currencies (KWD) parse and split exactly', () => {
 	assert.deepEqual([...expenseShares(e, t).values()], [3.334, 3.333, 3.333]);
 	t.expenses = [{ ...e, id: 'k', date: '2026-12-05', desc: 'Taxi' }];
 	assert.equal(tripWorkbook(t)[0], 0x50);
+});
+
+test('payments reduce debts and create a checkpoint when everyone is even', () => {
+	const t = trip();
+	const ex = (id, at, amount, payer) => ({
+		id, createdAt: at, date: '2026-12-01', desc: id, amount, currency: 'VND', rate: 1, payer, mode: 'equal', participants: ['a', 'b', 'c', 'd'],
+	});
+	t.expenses = [ex('e1', 100, 400000, 'a'), ex('e2', 200, 800000, 'b')];
+	// a: +100k, b: +500k, c: -300k, d: -300k
+	const tr = settle(balances(t), 0);
+	t.payments = [{ id: 'p1', from: tr[0].from, to: tr[0].to, amount: tr[0].amount, date: '2026-12-02', createdAt: 300 }];
+	assert.equal(checkpoints(t).length, 0, 'partial payment is not a checkpoint');
+	const left = settle(balances(t), 0);
+	t.payments.push(...left.map((x, i) => ({ id: `q${i}`, ...x, date: '2026-12-03', createdAt: 400 })));
+	assert.ok(balances(t).every((b) => b.net === 0));
+	const marks = checkpoints(t);
+	assert.deepEqual(marks, [{ at: 400, date: '2026-12-03' }]);
+	assert.equal(settledBy(t.expenses[0], marks)?.date, '2026-12-03');
+	// chi tiếp sau khi chốt sổ: chưa thanh toán, số dư tính tiếp
+	t.expenses.push(ex('e3', 500, 200000, 'c'));
+	assert.equal(settledBy(t.expenses[2], checkpoints(t)), null);
+	assert.equal(balances(t).find((b) => b.id === 'c').net, 150000);
+	assert.match(validatePayment({ from: 'a', to: 'a', amount: 1, date: 'x' }, t), /khác nhau/);
+
+	const out = process.env.XLSX_PAY_OUT;
+	const bytes = tripWorkbook(t);
+	assert.equal(bytes[0], 0x50);
+	if (out) writeFileSync(out, bytes);
 });
 
 test('validation catches missing participants', () => {
