@@ -1,5 +1,5 @@
 // Cache toàn bộ app để mở được khi không có mạng. Sửa file nào thì tăng VERSION.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const CACHE = `trip-split-${VERSION}`;
 const FILES = [
 	'./', './index.html', './style.css', './app.js', './split.js', './xlsx.js',

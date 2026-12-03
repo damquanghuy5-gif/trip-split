@@ -95,9 +95,21 @@ function route() {
 	return parts;
 }
 
+// true khi vừa chuyển sang màn mới; false khi chỉ vẽ lại màn đang xem (bấm chia đều/riêng, chọn người...)
+let freshScreen = true;
+let lastHash = null;
+
 function render() {
+	freshScreen = location.hash !== lastHash;
+	lastHash = location.hash;
+	const y = window.scrollY;
+	renderRoute();
+	// vẽ lại cùng màn thì giữ nguyên vị trí cuộn, sang màn khác thì về đầu trang
+	window.scrollTo(0, freshScreen ? 0 : y);
+}
+
+function renderRoute() {
 	const p = route();
-	window.scrollTo(0, 0);
 	if (p[0] === 'new') return renderTripForm(null);
 	if (p[0] === 'trip' && findTrip(p[1])) {
 		const trip = findTrip(p[1]);
@@ -177,7 +189,7 @@ function renderTripForm(trip) {
 			<button class="btn primary big" data-act="save-trip" data-id="${trip?.id ?? ''}">${trip ? 'Lưu' : 'Tạo chuyến đi'}</button>
 			${trip ? '<button class="btn danger" data-act="del-trip" data-id="' + trip.id + '">Xóa chuyến đi</button>' : ''}
 		</section>`;
-	if (!trip) app.querySelector('[data-field="name"]').focus();
+	if (!trip && freshScreen) app.querySelector('[data-field="name"]').focus();
 }
 
 function saveTrip(id) {
@@ -349,7 +361,7 @@ function renderExpenseForm(trip, expenseId) {
 			${e ? `<button class="btn danger" data-act="del-exp" data-id="${trip.id}">Xóa khoản chi</button>` : ''}
 		</section>`;
 	updateExpensePreview(trip);
-	if (!e) app.querySelector('[data-field="desc"]').focus();
+	if (!e && freshScreen) app.querySelector('[data-field="desc"]').focus();
 }
 
 function draftNumbers(trip) {
