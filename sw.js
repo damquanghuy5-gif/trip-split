@@ -1,6 +1,6 @@
 // Cache toàn bộ app để mở được khi không có mạng. Sửa file nào thì tăng VERSION
 // (app hiện số này ở mục "Sao lưu" trên màn hình chính).
-const VERSION = 'v7';
+const VERSION = 'v8';
 const CACHE = `trip-split-${VERSION}`;
 const FILES = [
 	'./', './index.html', './style.css', './app.js', './split.js', './xlsx.js',

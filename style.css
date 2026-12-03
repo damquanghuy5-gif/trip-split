@@ -266,7 +266,7 @@ input:focus, select:focus { outline: 2px solid var(--brand); outline-offset: -1p
 	font-weight: 500;
 }
 .chip input:checked + span { background: var(--brand); border-color: var(--brand); color: #fff; }
-.chip.check input:checked + span::before { content: "✓ "; white-space: pre; }
+.chip span { white-space: nowrap; } /* chọn / bỏ chọn chỉ đổi màu, không đổi độ rộng nên các nút không nhảy dòng */
 .chip input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 2px; }
 
 .seg { display: flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
