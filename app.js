@@ -195,8 +195,10 @@ function renderHome() {
 					<label class="btn">Khôi phục từ file<input type="file" accept=".json,application/json" data-act="restore" hidden></label>
 				</div>
 			</details>
+			<p class="version" id="version"></p>
 		</section>
 		<button class="fab" data-go="#/new">+ Chuyến đi mới</button>`;
+	showVersion();
 }
 
 // ---------- màn hình: tạo / sửa chuyến đi ----------
@@ -714,4 +716,31 @@ if (!history.state) history.replaceState({ depth: 0 }, '', location.hash || '#/'
 render();
 navigator.storage?.persist?.().catch(() => {});
 const secure = location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname);
-if ('serviceWorker' in navigator && secure) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && secure) {
+	const hadController = !!navigator.serviceWorker.controller;
+	navigator.serviceWorker.register('sw.js').then((reg) => {
+		// App cài trên Android thường chỉ "quay lại" chứ không mở mới, nên tự kiểm tra bản mới mỗi lần hiện lên.
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState === 'visible') reg.update().catch(() => {});
+		});
+	}).catch(() => {});
+	// Bản mới đã cài xong: mời tải lại (không tự tải lại để khỏi mất khoản chi đang nhập dở).
+	navigator.serviceWorker.addEventListener('controllerchange', () => {
+		if (!hadController) return;
+		const el = document.getElementById('update');
+		el.hidden = false;
+		el.onclick = () => location.reload();
+	});
+}
+
+/** Hiện phiên bản đang chạy (tên cache của service worker) ở cuối màn hình chính. */
+async function showVersion() {
+	const el = document.getElementById('version');
+	if (!el) return;
+	try {
+		const key = (await caches.keys()).find((k) => k.startsWith('trip-split-'));
+		el.textContent = `Phiên bản ${key ? key.replace('trip-split-', '') : 'chưa cài offline'}`;
+	} catch {
+		el.textContent = '';
+	}
+}
